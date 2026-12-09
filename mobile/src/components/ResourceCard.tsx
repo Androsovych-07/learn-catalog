@@ -1,25 +1,27 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
-import { Resource } from '../types';
+import type { Resource } from '../types';
 
 interface ResourceCardProps {
   resource: Resource;
+  isFavorite: boolean;
+  onToggle: () => void;
 }
 
-export const ResourceCard: React.FC<ResourceCardProps> = ({ resource }) => {
-  const [isFavorite, setIsFavorite] = useState<boolean>(false);
-
-  function handleToggle() {
-    setIsFavorite(previous => !previous);
-  }
-
+export const ResourceCard: React.FC<ResourceCardProps> = ({
+  resource,
+  isFavorite,
+  onToggle,
+}) => {
   return (
     <View style={styles.card}>
       <Text style={styles.title}>{resource.title}</Text>
-      <Text style={styles.meta}>Тривалість: {resource.minutes} хв</Text>
+      <Text style={styles.meta}>
+        ID: {resource.id} · Тривалість: {resource.minutes} хв
+      </Text>
 
       <Pressable
-        onPress={handleToggle}
+        onPress={onToggle}
         style={styles.button}
         accessibilityRole="button"
       >
@@ -41,7 +43,7 @@ const styles = StyleSheet.create({
     padding: 16,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#ffffff',
+    borderColor: '#E2E8F0',
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,

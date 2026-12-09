@@ -1,5 +1,5 @@
-export interface Resource {
-  id: string;
+export type Resource = {
+  id: number;
   title: string;
   minutes: number;
-}
+};
