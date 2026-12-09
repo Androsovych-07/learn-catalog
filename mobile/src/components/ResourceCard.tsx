@@ -6,12 +6,14 @@ interface ResourceCardProps {
   resource: Resource;
   isFavorite: boolean;
   onToggle: () => void;
+  onOpen: () => void;
 }
 
 export const ResourceCard: React.FC<ResourceCardProps> = ({
   resource,
   isFavorite,
   onToggle,
+  onOpen,
 }) => {
   return (
     <View style={styles.card}>
@@ -28,6 +30,14 @@ export const ResourceCard: React.FC<ResourceCardProps> = ({
         <Text style={styles.buttonText}>
           {isFavorite ? 'Прибрати з обраного' : 'Додати в обране'}
         </Text>
+      </Pressable>
+
+      <Pressable
+        onPress={onOpen}
+        style={styles.detailsButton}
+        accessibilityRole="button"
+      >
+        <Text style={styles.detailsButtonText}>Відкрити деталі</Text>
       </Pressable>
 
       <Text style={styles.status}>
@@ -72,6 +82,22 @@ const styles = StyleSheet.create({
   },
   buttonText: {
     color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  detailsButton: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    padding: 12,
+    borderRadius: 8,
+    minHeight: 48,
+    marginTop: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  detailsButtonText: {
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '600',
   },
