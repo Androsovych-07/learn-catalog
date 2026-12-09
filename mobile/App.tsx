@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -14,7 +14,16 @@ import ResourceDetails from './src/components/ResourceDetails';
 import { resources as initialResources } from './src/data/resources';
 import config from './src/api-config.json';
 import { loadCatalog } from './src/lib/api';
+import {
+  createEmptySavedData,
+  readSavedData,
+  resetSavedData,
+  writeSavedData,
+  type SavedData,
+} from './src/lib/storage';
 import type { Resource } from './src/types';
+
+type ActiveTab = 'catalog' | 'favorites';
 
 export default function App() {
   const [resources, setResources] = useState<Resource[]>(initialResources);
@@ -22,28 +31,122 @@ export default function App() {
   const [error, setError] = useState('');
   const [hasLoaded, setHasLoaded] = useState(false);
   const [studentCode, setStudentCode] = useState('');
-  const [showDiagnostics, setShowDiagnostics] = useState(false);
 
-  const [favorites, setFavorites] = useState<Record<number, boolean>>({});
+  const [savedData, setSavedData] = useState<SavedData>(() => createEmptySavedData());
+  const [isRestoring, setIsRestoring] = useState(true);
+  const [restoreError, setRestoreError] = useState('');
+  const [isSavingLocal, setIsSavingLocal] = useState(false);
+  const [storageNotice, setStorageNotice] = useState('');
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('catalog');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [notes, setNotes] = useState<Record<number, string>>({});
 
-  function toggleFavorite(id: number) {
-    setFavorites(previous => ({
-      ...previous,
-      [id]: !previous[id],
-    }));
+  const restoreFromStorage = useCallback(async () => {
+    setIsRestoring(true);
+    setRestoreError('');
+    try {
+      const data = await readSavedData();
+      setSavedData(data);
+    } catch (cause) {
+      const msg =
+        cause instanceof Error
+          ? cause.message
+          : 'Не вдалося прочитати локальні дані.';
+      setRestoreError(msg);
+    } finally {
+      setIsRestoring(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void restoreFromStorage();
+  }, [restoreFromStorage]);
+
+  const commitSavedData = useCallback(
+    async (updater: (prev: SavedData) => SavedData): Promise<boolean> => {
+      if (isRestoring || isSavingLocal) {
+        return false;
+      }
+      setIsSavingLocal(true);
+      setStorageNotice('');
+      try {
+        const next = updater(savedData);
+        await writeSavedData(next);
+        setSavedData(next);
+        setStorageNotice('Збережено на пристрої.');
+        return true;
+      } catch (cause) {
+        const msg =
+          cause instanceof Error
+            ? cause.message
+            : 'Помилка запису в локальне сховище.';
+        setStorageNotice(`Помилка локального збереження: ${msg}`);
+        return false;
+      } finally {
+        setIsSavingLocal(false);
+      }
+    },
+    [savedData, isRestoring, isSavingLocal]
+  );
+
+  async function toggleFavorite(id: number) {
+    await commitSavedData(prev => {
+      const nextFavorites: Record<number, true> = { ...prev.favorites };
+      if (nextFavorites[id]) {
+        delete nextFavorites[id];
+      } else {
+        nextFavorites[id] = true;
+      }
+      return {
+        version: 1,
+        favorites: nextFavorites,
+        notes: { ...prev.notes },
+      };
+    });
   }
 
-  function saveNote(id: number, text: string) {
-    setNotes(previous => ({
-      ...previous,
-      [id]: text,
-    }));
+  async function saveNote(id: number, text: string): Promise<boolean> {
+    const cleaned = text.trim();
+    return commitSavedData(prev => {
+      const nextNotes: Record<number, string> = { ...prev.notes };
+      if (cleaned.length === 0) {
+        delete nextNotes[id];
+      } else {
+        nextNotes[id] = cleaned;
+      }
+      return {
+        version: 1,
+        favorites: { ...prev.favorites },
+        notes: nextNotes,
+      };
+    });
+  }
+
+  async function handleResetOwnKey() {
+    if (isRestoring || isSavingLocal) {
+      return;
+    }
+    setIsSavingLocal(true);
+    setRestoreError('');
+    setStorageNotice('');
+    try {
+      await resetSavedData();
+      setSavedData(createEmptySavedData());
+      setStorageNotice('Локальні дані за ключем очищено.');
+    } catch (cause) {
+      const msg =
+        cause instanceof Error ? cause.message : 'Не вдалося очистити дані.';
+      setStorageNotice(`Помилка очищення: ${msg}`);
+    } finally {
+      setIsSavingLocal(false);
+    }
   }
 
   async function refresh(url: string = config.success, timeoutMs = 8000) {
+    if (isRestoring) {
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -59,10 +162,21 @@ export default function App() {
     }
   }
 
+  const editingLocked = isRestoring || isSavingLocal || Boolean(restoreError);
   const term = query.trim().toLowerCase();
-  const visible = resources.filter(resource =>
+
+  const sourceList =
+    activeTab === 'favorites'
+      ? resources.filter(resource => Boolean(savedData.favorites[resource.id]))
+      : resources;
+
+  const visible = sourceList.filter(resource =>
     resource.title.toLowerCase().includes(term)
   );
+
+  const unavailableFavoriteIds = Object.keys(savedData.favorites)
+    .map(Number)
+    .filter(id => !resources.some(resource => resource.id === id));
 
   const selected = resources.find(resource => resource.id === selectedId);
 
@@ -90,7 +204,9 @@ export default function App() {
           <ResourceDetails
             key={selected.id}
             resource={selected}
-            savedNote={notes[selected.id] ?? ''}
+            savedNote={savedData.notes[selected.id] ?? ''}
+            isSaving={isSavingLocal}
+            isEditingDisabled={Boolean(restoreError) || isRestoring}
             onSave={text => saveNote(selected.id, text)}
             onBack={() => setSelectedId(null)}
           />
@@ -100,7 +216,7 @@ export default function App() {
   }
 
   const trimmedCode = studentCode.trim();
-  const isRefreshDisabled = loading || trimmedCode.length === 0;
+  const isRefreshDisabled = loading || isRestoring || trimmedCode.length === 0;
 
   return (
     <SafeAreaProvider>
@@ -115,107 +231,144 @@ export default function App() {
           <Text style={styles.heading}>Мій каталог навчання</Text>
         </View>
 
-        <View style={styles.apiPanel}>
-          <Text style={styles.label}>Індивідуальний код студента</Text>
-          <TextInput
-            value={studentCode}
-            onChangeText={setStudentCode}
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-            accessibilityLabel="Індивідуальний код студента"
-            placeholder="Введіть код, виданий викладачем"
-            style={styles.searchInput}
-          />
-          {trimmedCode.length === 0 && (
-            <Text style={styles.hintText}>
-              Щоб оновити каталог з АРІ, введіть індивідуальний код, який видає викладач. Поки код не введено, кнопка оновлення недоступна.
-            </Text>
-          )}
-
+        <View style={styles.navRow}>
           <Pressable
-            onPress={() => refresh()}
-            disabled={isRefreshDisabled}
+            onPress={() => setActiveTab('catalog')}
             accessibilityRole="button"
             style={[
-              styles.refreshButton,
-              isRefreshDisabled && styles.disabledButton,
+              styles.tabButton,
+              activeTab === 'catalog' && styles.activeTabButton,
             ]}
           >
-            <Text style={styles.buttonText}>Оновити каталог</Text>
+            <Text
+              style={[
+                styles.tabButtonText,
+                activeTab === 'catalog' && styles.activeTabButtonText,
+              ]}
+            >
+              Каталог ({resources.length})
+            </Text>
           </Pressable>
-
-          {loading && (
-            <Text style={styles.statusText} accessibilityLiveRegion="polite">
-              Завантаження каталогу з АРІ...
-            </Text>
-          )}
-
-          {!loading && !hasLoaded && (
-            <Text style={styles.originText}>
-              Джерело даних: локальні запасні дані (до першого успішного оновлення з АРІ).
-            </Text>
-          )}
-
-          {!loading && hasLoaded && resources.length === 0 && !error && (
-            <Text style={styles.statusText}>
-              Сервер повернув порожній каталог (0 записів).
-            </Text>
-          )}
-
-          {!loading && error !== '' && (
-            <Text style={styles.errorText} accessibilityLiveRegion="polite">
-              Помилка запиту: {error}. Збережено попередні дані ({hasLoaded ? 'останній успішний запит' : 'локальний запасний масив'}, записів: {resources.length}).
-            </Text>
-          )}
 
           <Pressable
-            onPress={() => setShowDiagnostics(prev => !prev)}
+            onPress={() => setActiveTab('favorites')}
             accessibilityRole="button"
-            style={styles.diagToggle}
+            style={[
+              styles.tabButton,
+              activeTab === 'favorites' && styles.activeTabButton,
+            ]}
           >
-            <Text style={styles.diagToggleText}>
-              {showDiagnostics ? 'Сховати діагностику сценаріїв' : 'Показати діагностику сценаріїв'}
+            <Text
+              style={[
+                styles.tabButtonText,
+                activeTab === 'favorites' && styles.activeTabButtonText,
+              ]}
+            >
+              Обране ({Object.keys(savedData.favorites).length})
             </Text>
           </Pressable>
+        </View>
 
-          {showDiagnostics && (
+        {isRestoring && (
+          <Text style={styles.statusText} accessibilityLiveRegion="polite">
+            Відновлюємо дані
+          </Text>
+        )}
+
+        {restoreError !== '' && (
+          <View style={styles.errorBox}>
+            <Text style={styles.errorText} accessibilityLiveRegion="polite">
+              Помилка відновлення локальних даних: {restoreError} Запис не перезаписано автоматично.
+            </Text>
             <View style={styles.diagRow}>
               <Pressable
-                onPress={() => refresh(config.empty)}
-                disabled={loading || trimmedCode.length === 0}
+                onPress={() => void restoreFromStorage()}
                 accessibilityRole="button"
-                style={styles.diagButton}
+                style={styles.clearButton}
               >
-                <Text style={styles.diagButtonText}>/empty</Text>
+                <Text style={styles.clearButtonText}>Повторити читання</Text>
               </Pressable>
               <Pressable
-                onPress={() => refresh(config.invalid)}
-                disabled={loading || trimmedCode.length === 0}
+                onPress={() => void handleResetOwnKey()}
                 accessibilityRole="button"
-                style={styles.diagButton}
+                style={styles.clearButton}
               >
-                <Text style={styles.diagButtonText}>/invalid</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => refresh(config.error)}
-                disabled={loading || trimmedCode.length === 0}
-                accessibilityRole="button"
-                style={styles.diagButton}
-              >
-                <Text style={styles.diagButtonText}>/error</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => refresh(config.slow, 500)}
-                disabled={loading || trimmedCode.length === 0}
-                accessibilityRole="button"
-                style={styles.diagButton}
-              >
-                <Text style={styles.diagButtonText}>/slow (500мс)</Text>
+                <Text style={styles.clearButtonText}>Очистити локальний запис</Text>
               </Pressable>
             </View>
-          )}
-        </View>
+          </View>
+        )}
+
+        {storageNotice !== '' && !restoreError && (
+          <Text style={styles.statusText} accessibilityLiveRegion="polite">
+            {storageNotice}
+          </Text>
+        )}
+
+        {activeTab === 'catalog' && (
+          <View style={styles.apiPanel}>
+            <Text style={styles.label}>Індивідуальний код студента</Text>
+            <TextInput
+              value={studentCode}
+              onChangeText={setStudentCode}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              accessibilityLabel="Індивідуальний код студента"
+              placeholder="Введіть код, виданий викладачем"
+              style={styles.searchInput}
+            />
+            {trimmedCode.length === 0 && (
+              <Text style={styles.hintText}>
+                Щоб оновити каталог з АРІ, введіть індивідуальний код, який видає викладач. Поки код не введено, кнопка оновлення недоступна.
+              </Text>
+            )}
+
+            <Pressable
+              onPress={() => refresh()}
+              disabled={isRefreshDisabled}
+              accessibilityRole="button"
+              style={[
+                styles.refreshButton,
+                isRefreshDisabled && styles.disabledButton,
+              ]}
+            >
+              <Text style={styles.buttonText}>Оновити каталог</Text>
+            </Pressable>
+
+            {loading && (
+              <Text style={styles.statusText} accessibilityLiveRegion="polite">
+                Завантаження каталогу з АРІ...
+              </Text>
+            )}
+
+            {!loading && !hasLoaded && (
+              <Text style={styles.originText}>
+                Джерело даних: локальні запасні дані (до першого успішного оновлення з АРІ).
+              </Text>
+            )}
+
+            {!loading && hasLoaded && resources.length === 0 && !error && (
+              <Text style={styles.statusText}>
+                Сервер повернув порожній каталог (0 записів).
+              </Text>
+            )}
+
+            {!loading && error !== '' && (
+              <Text style={styles.errorText} accessibilityLiveRegion="polite">
+                Помилка запиту: {error}. Збережено попередні дані ({hasLoaded ? 'останній успішний запит' : 'локальний запасний масив'}, записів: {resources.length}).
+              </Text>
+            )}
+          </View>
+        )}
+
+        {activeTab === 'favorites' && unavailableFavoriteIds.length > 0 && (
+          <View style={styles.noticeBox}>
+            <Text style={styles.originText}>
+              Ресурс зараз недоступний (збережені в обраному ID відсутні у поточному списку: {unavailableFavoriteIds.join(', ')}; локальні записи збережено).
+            </Text>
+          </View>
+        )}
 
         <Text style={styles.label}>Пошук за назвою</Text>
         <TextInput
@@ -240,21 +393,27 @@ export default function App() {
         <FlatList
           data={visible}
           keyExtractor={item => String(item.id)}
-          extraData={favorites}
+          extraData={savedData.favorites}
           contentContainerStyle={styles.listContent}
           renderItem={({ item }) => (
             <ResourceCard
               resource={item}
-              isFavorite={Boolean(favorites[item.id])}
-              onToggle={() => toggleFavorite(item.id)}
+              isFavorite={Boolean(savedData.favorites[item.id])}
+              onToggle={() => {
+                if (!editingLocked) {
+                  void toggleFavorite(item.id);
+                }
+              }}
               onOpen={() => setSelectedId(item.id)}
             />
           )}
           ListEmptyComponent={
             <Text style={styles.emptyText}>
-              {resources.length === 0
-                ? 'У каталозі зараз немає завантажених ресурсів.'
-                : 'За вашим запитом збігів не знайдено. Натисніть «Очистити пошук», щоб повернути всі ресурси.'}
+              {activeTab === 'favorites'
+                ? 'У списку обраного ще немає ресурсів. Відкрийте вкладку «Каталог» і натисніть «Додати в обране» на потрібній картці.'
+                : resources.length === 0
+                  ? 'У каталозі зараз немає завантажених ресурсів.'
+                  : 'За вашим запитом збігів не знайдено. Натисніть «Очистити пошук», щоб повернути всі ресурси.'}
             </Text>
           }
         />
@@ -273,7 +432,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginBottom: 16,
+    marginBottom: 12,
   },
   headerImage: {
     width: 48,
@@ -285,6 +444,33 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#0F172A',
   },
+  navRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  tabButton: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+  },
+  activeTabButton: {
+    backgroundColor: '#0F172A',
+    borderColor: '#0F172A',
+  },
+  tabButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  activeTabButtonText: {
+    color: '#FFFFFF',
+  },
   apiPanel: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
@@ -292,6 +478,22 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     padding: 12,
     marginBottom: 16,
+  },
+  noticeBox: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 12,
+  },
+  errorBox: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 12,
   },
   label: {
     fontSize: 16,
@@ -335,7 +537,7 @@ const styles = StyleSheet.create({
   statusText: {
     fontSize: 15,
     color: '#1E293B',
-    marginTop: 4,
+    marginBottom: 8,
   },
   originText: {
     fontSize: 14,
@@ -345,34 +547,13 @@ const styles = StyleSheet.create({
   errorText: {
     fontSize: 15,
     color: '#991B1B',
-    marginTop: 4,
-  },
-  diagToggle: {
-    marginTop: 10,
-    alignSelf: 'flex-start',
-  },
-  diagToggleText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#334155',
-    textDecorationLine: 'underline',
+    marginBottom: 6,
   },
   diagRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
     marginTop: 8,
-  },
-  diagButton: {
-    backgroundColor: '#E2E8F0',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-  },
-  diagButtonText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#0F172A',
   },
   controlsRow: {
     flexDirection: 'row',

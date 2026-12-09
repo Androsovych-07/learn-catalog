@@ -12,7 +12,9 @@ import type { Resource } from '../types';
 type ResourceDetailsProps = {
   resource: Resource;
   savedNote: string;
-  onSave: (text: string) => void;
+  isSaving: boolean;
+  isEditingDisabled: boolean;
+  onSave: (text: string) => Promise<boolean>;
   onBack: () => void;
 };
 
@@ -20,19 +22,32 @@ export default function ResourceDetails(props: ResourceDetailsProps) {
   const [draft, setDraft] = useState(props.savedNote);
   const [message, setMessage] = useState('');
 
-  function handleSave() {
-    const cleaned = draft.trim();
-    if (cleaned.length === 0) {
-      setMessage('Введіть текст примітки.');
+  const controlsDisabled = props.isSaving || props.isEditingDisabled;
+
+  async function handleSave() {
+    if (controlsDisabled) {
       return;
     }
+
+    const cleaned = draft.trim();
     if (cleaned.length > 120) {
       setMessage('Скоротіть примітку до 120 символів.');
       return;
     }
-    props.onSave(cleaned);
-    setDraft(cleaned);
-    setMessage('Примітку збережено до закриття застосунку.');
+
+    const ok = await props.onSave(cleaned);
+    if (!ok) {
+      setMessage('Не вдалося зберегти на пристрої. Перевірте чернетку та спробуйте ще раз.');
+      return;
+    }
+
+    if (cleaned.length === 0) {
+      setDraft('');
+      setMessage('Збережено на пристрої (примітку видалено).');
+    } else {
+      setDraft(cleaned);
+      setMessage('Збережено на пристрої.');
+    }
   }
 
   return (
@@ -42,7 +57,8 @@ export default function ResourceDetails(props: ResourceDetailsProps) {
     >
       <Pressable
         onPress={props.onBack}
-        style={styles.backButton}
+        disabled={props.isSaving}
+        style={[styles.backButton, props.isSaving && styles.disabledControl]}
         accessibilityRole="button"
       >
         <Text style={styles.backButtonText}>До каталогу</Text>
@@ -60,18 +76,22 @@ export default function ResourceDetails(props: ResourceDetailsProps) {
           setDraft(text);
           setMessage('');
         }}
+        editable={!controlsDisabled}
         multiline
         accessibilityLabel="Власна примітка"
         placeholder="Запишіть коротку примітку для цього ресурсу..."
-        style={styles.noteInput}
+        style={[styles.noteInput, controlsDisabled && styles.disabledInput]}
       />
 
       <Pressable
         onPress={handleSave}
-        style={styles.saveButton}
+        disabled={controlsDisabled}
+        style={[styles.saveButton, controlsDisabled && styles.disabledControl]}
         accessibilityRole="button"
       >
-        <Text style={styles.saveButtonText}>Зберегти примітку</Text>
+        <Text style={styles.saveButtonText}>
+          {props.isSaving ? 'Збереження...' : 'Зберегти примітку'}
+        </Text>
       </Pressable>
 
       {message !== '' && (
@@ -138,6 +158,9 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
     marginBottom: 12,
   },
+  disabledInput: {
+    backgroundColor: '#F1F5F9',
+  },
   saveButton: {
     backgroundColor: '#2563EB',
     padding: 12,
@@ -146,6 +169,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 12,
+  },
+  disabledControl: {
+    opacity: 0.5,
   },
   saveButtonText: {
     color: '#FFFFFF',
