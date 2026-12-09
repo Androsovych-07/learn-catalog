@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Resource } from '../types';
 
@@ -7,9 +7,10 @@ interface ResourceCardProps {
 }
 
 export const ResourceCard: React.FC<ResourceCardProps> = ({ resource }) => {
-  // Обробник події натискання на кнопку
-  function handlePress() {
-    console.log('Натискання перевірено');
+  const [isFavorite, setIsFavorite] = useState<boolean>(false);
+
+  function handleToggle() {
+    setIsFavorite(previous => !previous);
   }
 
   return (
@@ -18,12 +19,18 @@ export const ResourceCard: React.FC<ResourceCardProps> = ({ resource }) => {
       <Text style={styles.meta}>Тривалість: {resource.minutes} хв</Text>
 
       <Pressable
-        onPress={handlePress}
+        onPress={handleToggle}
         style={styles.button}
         accessibilityRole="button"
       >
-        <Text style={styles.buttonText}>Перевірити кнопку</Text>
+        <Text style={styles.buttonText}>
+          {isFavorite ? 'Прибрати з обраного' : 'Додати в обране'}
+        </Text>
       </Pressable>
+
+      <Text style={styles.status}>
+        {isFavorite ? 'В обраному' : 'Не в обраному'}
+      </Text>
     </View>
   );
 };
@@ -34,7 +41,7 @@ const styles = StyleSheet.create({
     padding: 16,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#ffffff',
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
@@ -65,5 +72,10 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '600',
+  },
+  status: {
+    marginTop: 12,
+    fontSize: 16,
+    color: '#1E293B',
   },
 });
