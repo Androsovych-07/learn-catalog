@@ -7,6 +7,7 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
+import { validateNote } from '../lib/note';
 import type { Resource } from '../types';
 
 type ResourceDetailsProps = {
@@ -29,25 +30,26 @@ export default function ResourceDetails(props: ResourceDetailsProps) {
       return;
     }
 
-    const cleaned = draft.trim();
-    if (cleaned.length > 120) {
-      setMessage('Скоротіть примітку до 120 символів.');
+    let cleaned: string;
+    try {
+      cleaned = validateNote(draft);
+    } catch (cause) {
+      const errMsg =
+        cause instanceof Error ? cause.message : 'Некоректний текст примітки.';
+      setMessage(errMsg);
       return;
     }
 
     const ok = await props.onSave(cleaned);
     if (!ok) {
-      setMessage('Не вдалося зберегти на пристрої. Перевірте чернетку та спробуйте ще раз.');
+      setMessage(
+        'Не вдалося зберегти на пристрої. Перевірте чернетку та спробуйте ще раз.'
+      );
       return;
     }
 
-    if (cleaned.length === 0) {
-      setDraft('');
-      setMessage('Збережено на пристрої (примітку видалено).');
-    } else {
-      setDraft(cleaned);
-      setMessage('Збережено на пристрої.');
-    }
+    setDraft(cleaned);
+    setMessage('Збережено на пристрої.');
   }
 
   return (

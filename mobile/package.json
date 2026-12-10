@@ -17,6 +17,7 @@
     "typescript": "~6.0.3"
   },
   "scripts": {
+    "test:unit": "jest tests/unit --runInBand",
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
