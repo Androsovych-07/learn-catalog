@@ -9,10 +9,20 @@ import {
   Pressable,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { ResourceCard, type FavoritePriority } from './src/components/ResourceCard';
+import {
+  ResourceCard,
+  type FavoritePriority,
+} from './src/components/ResourceCard';
 import ResourceDetails from './src/components/ResourceDetails';
 import config from './src/api-config.json';
 import { loadCatalog } from './src/lib/api';
+import {
+  readFavoritePriorities,
+  resetFavoritePriorities,
+  sortFavoritesByPriority,
+  writeFavoritePriorities,
+  type PrioritiesMap,
+} from './src/lib/priorities';
 import {
   createEmptySavedData,
   readSavedData,
@@ -38,10 +48,12 @@ export default function App() {
   const [hasLoaded, setHasLoaded] = useState(false);
   const [studentCode, setStudentCode] = useState('');
 
-  const [savedData, setSavedData] = useState<SavedData>(() => createEmptySavedData());
-  const [favoritePriorities, setFavoritePriorities] = useState<
-    Record<number, FavoritePriority>
-  >({});
+  const [savedData, setSavedData] = useState<SavedData>(() =>
+    createEmptySavedData()
+  );
+  const [favoritePriorities, setFavoritePriorities] = useState<PrioritiesMap>(
+    {}
+  );
   const [isRestoring, setIsRestoring] = useState(true);
   const [restoreError, setRestoreError] = useState('');
   const [isSavingLocal, setIsSavingLocal] = useState(false);
@@ -55,18 +67,20 @@ export default function App() {
     setIsRestoring(true);
     setRestoreError('');
     try {
-      const data = await readSavedData();
+      const [data, storedPriorities] = await Promise.all([
+        readSavedData(),
+        readFavoritePriorities(),
+      ]);
       setSavedData(data);
-      setFavoritePriorities(prev => {
-        const next: Record<number, FavoritePriority> = {};
-        for (const rawKey of Object.keys(data.favorites)) {
-          const id = Number(rawKey);
-          if (!Number.isNaN(id) && data.favorites[id]) {
-            next[id] = prev[id] ?? 'Звичайний';
-          }
+
+      const cleanedPriorities: PrioritiesMap = {};
+      for (const rawKey of Object.keys(data.favorites)) {
+        const id = Number(rawKey);
+        if (!Number.isNaN(id) && data.favorites[id]) {
+          cleanedPriorities[id] = storedPriorities[id] ?? 'Звичайний';
         }
-        return next;
-      });
+      }
+      setFavoritePriorities(cleanedPriorities);
     } catch (cause) {
       const msg =
         cause instanceof Error
@@ -126,23 +140,36 @@ export default function App() {
     });
 
     if (ok) {
-      setFavoritePriorities(prev => {
-        const next = { ...prev };
-        if (wasFavorite) {
-          delete next[id];
-        } else {
-          next[id] = next[id] ?? 'Звичайний';
-        }
-        return next;
-      });
+      const nextPriorities: PrioritiesMap = { ...favoritePriorities };
+      if (wasFavorite) {
+        delete nextPriorities[id];
+      } else {
+        nextPriorities[id] = nextPriorities[id] ?? 'Звичайний';
+      }
+      setFavoritePriorities(nextPriorities);
+      await writeFavoritePriorities(nextPriorities);
     }
   }
 
-  function handleChangePriority(id: number, nextPriority: FavoritePriority) {
-    setFavoritePriorities(prev => ({
-      ...prev,
+  async function handleChangePriority(
+    id: number,
+    nextPriority: FavoritePriority
+  ) {
+    const nextPriorities: PrioritiesMap = {
+      ...favoritePriorities,
       [id]: nextPriority,
-    }));
+    };
+    setFavoritePriorities(nextPriorities);
+    try {
+      await writeFavoritePriorities(nextPriorities);
+      setStorageNotice('Збережено на пристрої.');
+    } catch (cause) {
+      const msg =
+        cause instanceof Error
+          ? cause.message
+          : 'Помилка збереження пріоритету.';
+      setStorageNotice(`Помилка локального збереження: ${msg}`);
+    }
   }
 
   async function saveNote(id: number, text: string): Promise<boolean> {
@@ -170,7 +197,7 @@ export default function App() {
     setRestoreError('');
     setStorageNotice('');
     try {
-      await resetSavedData();
+      await Promise.all([resetSavedData(), resetFavoritePriorities()]);
       setSavedData(createEmptySavedData());
       setFavoritePriorities({});
       setStorageNotice('Локальні дані за ключем очищено.');
@@ -223,10 +250,15 @@ export default function App() {
     return [...resources, ...missingPlaceholders];
   }, [resources, favoriteIds]);
 
-  const sourceList =
-    activeTab === 'favorites'
-      ? effectiveResources.filter(resource => favoriteIdsSet.has(resource.id))
-      : effectiveResources;
+  const sourceList = useMemo(() => {
+    if (activeTab === 'favorites') {
+      const onlyFavorites = effectiveResources.filter(resource =>
+        favoriteIdsSet.has(resource.id)
+      );
+      return sortFavoritesByPriority(onlyFavorites, favoritePriorities);
+    }
+    return effectiveResources;
+  }, [activeTab, effectiveResources, favoriteIdsSet, favoritePriorities]);
 
   const visible = sourceList.filter(resource =>
     resource.title.toLowerCase().includes(term)
@@ -236,7 +268,9 @@ export default function App() {
     id => !resources.some(resource => resource.id === id)
   );
 
-  const selected = effectiveResources.find(resource => resource.id === selectedId);
+  const selected = effectiveResources.find(
+    resource => resource.id === selectedId
+  );
 
   if (selectedId !== null) {
     if (!selected) {
@@ -406,15 +440,19 @@ export default function App() {
               </Text>
             )}
 
-            {!loading && hasLoaded && effectiveResources.length === 0 && !error && (
-              <Text style={styles.statusText}>
-                Сервер повернув порожній каталог (0 записів).
-              </Text>
-            )}
+            {!loading &&
+              hasLoaded &&
+              effectiveResources.length === 0 &&
+              !error && (
+                <Text style={styles.statusText}>
+                  Сервер повернув порожній каталог (0 записів).
+                </Text>
+              )}
 
             {!loading && error !== '' && (
               <Text style={styles.errorText} accessibilityLiveRegion="polite">
-                Помилка запиту: {error}. Збережено попередні дані ({hasLoaded ? 'останній успішний запит' : 'локальний запасний масив'}, записів: {effectiveResources.length}).
+                Помилка запиту: {error}. Збережено попередні дані (
+                {hasLoaded ? 'останній успішний запит' : 'локальний запасний масив'}, записів: {effectiveResources.length}).
               </Text>
             )}
           </View>
@@ -451,7 +489,10 @@ export default function App() {
         <FlatList
           data={visible}
           keyExtractor={item => String(item.id)}
-          extraData={savedData.favorites}
+          extraData={{
+            favorites: savedData.favorites,
+            priorities: favoritePriorities,
+          }}
           contentContainerStyle={styles.listContent}
           renderItem={({ item }) => (
             <ResourceCard
@@ -459,7 +500,7 @@ export default function App() {
               isFavorite={favoriteIdsSet.has(item.id)}
               showPriorityControls={activeTab === 'favorites'}
               priority={favoritePriorities[item.id] ?? 'Звичайний'}
-              onChangePriority={next => handleChangePriority(item.id, next)}
+              onChangePriority={next => void handleChangePriority(item.id, next)}
               onToggle={() => {
                 if (!editingLocked) {
                   void toggleFavorite(item.id);
