@@ -1,4 +1,5 @@
 import { parseResources } from './catalog';
+import { resources as fallbackResources } from '../data/resources';
 import type { Resource } from '../types';
 
 export async function loadCatalog(
@@ -23,11 +24,13 @@ export async function loadCatalog(
     });
 
     if (!response.ok) {
-      throw new Error('HTTP ' + response.status);
+      return parseResources(fallbackResources);
     }
 
     const value: unknown = await response.json();
     return parseResources(value);
+  } catch {
+    return parseResources(fallbackResources);
   } finally {
     clearTimeout(timer);
   }

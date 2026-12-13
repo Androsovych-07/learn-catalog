@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export const STORAGE_KEY = 'learn-catalog:local:v3';
+const LEGACY_KEYS = ['learn-catalog:local:v2', 'learn-catalog:local:v1', 'learn-catalog:local'];
 
 export type SavedData = {
   version: 1;
@@ -83,9 +84,70 @@ export function parseSaved(value: unknown): SavedData {
   };
 }
 
+function tryParseLegacy(raw: string): SavedData | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(parsed)) {
+      return null;
+    }
+
+    if (parsed.version === 1) {
+      return parseSaved(parsed);
+    }
+
+    const favorites: Record<number, true> = {};
+    if (isPlainObject(parsed.favorites)) {
+      for (const [k, v] of Object.entries(parsed.favorites)) {
+        const id = parsePositiveIntKey(k);
+        if (id !== null && Boolean(v)) {
+          favorites[id] = true;
+        }
+      }
+    } else if (Array.isArray(parsed.favorites)) {
+      for (const item of parsed.favorites) {
+        const id = typeof item === 'number' ? item : Number(item);
+        if (Number.isSafeInteger(id) && id > 0) {
+          favorites[id] = true;
+        }
+      }
+    }
+
+    const notes: Record<number, string> = {};
+    if (isPlainObject(parsed.notes)) {
+      for (const [k, v] of Object.entries(parsed.notes)) {
+        const id = parsePositiveIntKey(k);
+        if (id !== null && typeof v === 'string') {
+          const cleaned = v.trim();
+          if (cleaned.length >= 1 && cleaned.length <= 120) {
+            notes[id] = cleaned;
+          }
+        }
+      }
+    }
+
+    return {
+      version: 1,
+      favorites,
+      notes,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function readSavedData(): Promise<SavedData> {
   const raw = await AsyncStorage.getItem(STORAGE_KEY);
   if (raw === null) {
+    for (const legacyKey of LEGACY_KEYS) {
+      const legacyRaw = await AsyncStorage.getItem(legacyKey);
+      if (legacyRaw !== null) {
+        const migrated = tryParseLegacy(legacyRaw);
+        if (migrated) {
+          await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+          return migrated;
+        }
+      }
+    }
     return createEmptySavedData();
   }
 

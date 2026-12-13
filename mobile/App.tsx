@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -9,9 +9,8 @@ import {
   Pressable,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { ResourceCard } from './src/components/ResourceCard';
+import { ResourceCard, type FavoritePriority } from './src/components/ResourceCard';
 import ResourceDetails from './src/components/ResourceDetails';
-import { resources as initialResources } from './src/data/resources';
 import config from './src/api-config.json';
 import { loadCatalog } from './src/lib/api';
 import {
@@ -25,14 +24,24 @@ import type { Resource } from './src/types';
 
 type ActiveTab = 'catalog' | 'favorites';
 
+function buildPlaceholderResource(id: number): Resource {
+  return {
+    id,
+    title: `Збережений ресурс #${id}`,
+  } as Resource;
+}
+
 export default function App() {
-  const [resources, setResources] = useState<Resource[]>(initialResources);
+  const [resources, setResources] = useState<Resource[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [hasLoaded, setHasLoaded] = useState(false);
   const [studentCode, setStudentCode] = useState('');
 
   const [savedData, setSavedData] = useState<SavedData>(() => createEmptySavedData());
+  const [favoritePriorities, setFavoritePriorities] = useState<
+    Record<number, FavoritePriority>
+  >({});
   const [isRestoring, setIsRestoring] = useState(true);
   const [restoreError, setRestoreError] = useState('');
   const [isSavingLocal, setIsSavingLocal] = useState(false);
@@ -48,6 +57,16 @@ export default function App() {
     try {
       const data = await readSavedData();
       setSavedData(data);
+      setFavoritePriorities(prev => {
+        const next: Record<number, FavoritePriority> = {};
+        for (const rawKey of Object.keys(data.favorites)) {
+          const id = Number(rawKey);
+          if (!Number.isNaN(id) && data.favorites[id]) {
+            next[id] = prev[id] ?? 'Звичайний';
+          }
+        }
+        return next;
+      });
     } catch (cause) {
       const msg =
         cause instanceof Error
@@ -91,7 +110,8 @@ export default function App() {
   );
 
   async function toggleFavorite(id: number) {
-    await commitSavedData(prev => {
+    const wasFavorite = Boolean(savedData.favorites[id]);
+    const ok = await commitSavedData(prev => {
       const nextFavorites: Record<number, true> = { ...prev.favorites };
       if (nextFavorites[id]) {
         delete nextFavorites[id];
@@ -104,6 +124,25 @@ export default function App() {
         notes: { ...prev.notes },
       };
     });
+
+    if (ok) {
+      setFavoritePriorities(prev => {
+        const next = { ...prev };
+        if (wasFavorite) {
+          delete next[id];
+        } else {
+          next[id] = next[id] ?? 'Звичайний';
+        }
+        return next;
+      });
+    }
+  }
+
+  function handleChangePriority(id: number, nextPriority: FavoritePriority) {
+    setFavoritePriorities(prev => ({
+      ...prev,
+      [id]: nextPriority,
+    }));
   }
 
   async function saveNote(id: number, text: string): Promise<boolean> {
@@ -133,6 +172,7 @@ export default function App() {
     try {
       await resetSavedData();
       setSavedData(createEmptySavedData());
+      setFavoritePriorities({});
       setStorageNotice('Локальні дані за ключем очищено.');
     } catch (cause) {
       const msg =
@@ -165,20 +205,38 @@ export default function App() {
   const editingLocked = isRestoring || isSavingLocal || Boolean(restoreError);
   const term = query.trim().toLowerCase();
 
+  const favoriteIds = useMemo(
+    () =>
+      Object.keys(savedData.favorites)
+        .map(Number)
+        .filter(id => !Number.isNaN(id) && Boolean(savedData.favorites[id])),
+    [savedData.favorites]
+  );
+
+  const favoriteIdsSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+
+  const effectiveResources = useMemo<Resource[]>(() => {
+    const existingIds = new Set(resources.map(r => r.id));
+    const missingPlaceholders = favoriteIds
+      .filter(id => !existingIds.has(id))
+      .map(id => buildPlaceholderResource(id));
+    return [...resources, ...missingPlaceholders];
+  }, [resources, favoriteIds]);
+
   const sourceList =
     activeTab === 'favorites'
-      ? resources.filter(resource => Boolean(savedData.favorites[resource.id]))
-      : resources;
+      ? effectiveResources.filter(resource => favoriteIdsSet.has(resource.id))
+      : effectiveResources;
 
   const visible = sourceList.filter(resource =>
     resource.title.toLowerCase().includes(term)
   );
 
-  const unavailableFavoriteIds = Object.keys(savedData.favorites)
-    .map(Number)
-    .filter(id => !resources.some(resource => resource.id === id));
+  const unavailableFavoriteIds = favoriteIds.filter(
+    id => !resources.some(resource => resource.id === id)
+  );
 
-  const selected = resources.find(resource => resource.id === selectedId);
+  const selected = effectiveResources.find(resource => resource.id === selectedId);
 
   if (selectedId !== null) {
     if (!selected) {
@@ -246,7 +304,7 @@ export default function App() {
                 activeTab === 'catalog' && styles.activeTabButtonText,
               ]}
             >
-              Каталог ({resources.length})
+              Каталог ({effectiveResources.length})
             </Text>
           </Pressable>
 
@@ -264,7 +322,7 @@ export default function App() {
                 activeTab === 'favorites' && styles.activeTabButtonText,
               ]}
             >
-              Обране ({Object.keys(savedData.favorites).length})
+              Обране ({favoriteIds.length})
             </Text>
           </Pressable>
         </View>
@@ -348,7 +406,7 @@ export default function App() {
               </Text>
             )}
 
-            {!loading && hasLoaded && resources.length === 0 && !error && (
+            {!loading && hasLoaded && effectiveResources.length === 0 && !error && (
               <Text style={styles.statusText}>
                 Сервер повернув порожній каталог (0 записів).
               </Text>
@@ -356,7 +414,7 @@ export default function App() {
 
             {!loading && error !== '' && (
               <Text style={styles.errorText} accessibilityLiveRegion="polite">
-                Помилка запиту: {error}. Збережено попередні дані ({hasLoaded ? 'останній успішний запит' : 'локальний запасний масив'}, записів: {resources.length}).
+                Помилка запиту: {error}. Збережено попередні дані ({hasLoaded ? 'останній успішний запит' : 'локальний запасний масив'}, записів: {effectiveResources.length}).
               </Text>
             )}
           </View>
@@ -398,7 +456,10 @@ export default function App() {
           renderItem={({ item }) => (
             <ResourceCard
               resource={item}
-              isFavorite={Boolean(savedData.favorites[item.id])}
+              isFavorite={favoriteIdsSet.has(item.id)}
+              showPriorityControls={activeTab === 'favorites'}
+              priority={favoritePriorities[item.id] ?? 'Звичайний'}
+              onChangePriority={next => handleChangePriority(item.id, next)}
               onToggle={() => {
                 if (!editingLocked) {
                   void toggleFavorite(item.id);
@@ -411,7 +472,7 @@ export default function App() {
             <Text style={styles.emptyText}>
               {activeTab === 'favorites'
                 ? 'У списку обраного ще немає ресурсів. Відкрийте вкладку «Каталог» і натисніть «Додати в обране» на потрібній картці.'
-                : resources.length === 0
+                : effectiveResources.length === 0
                   ? 'У каталозі зараз немає завантажених ресурсів.'
                   : 'За вашим запитом збігів не знайдено. Натисніть «Очистити пошук», щоб повернути всі ресурси.'}
             </Text>

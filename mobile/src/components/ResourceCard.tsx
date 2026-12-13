@@ -1,109 +1,184 @@
 import React from 'react';
-import { View, Text, StyleSheet, Pressable } from 'react-native';
+import { View, Text, Pressable, StyleSheet } from 'react-native';
 import type { Resource } from '../types';
 
-interface ResourceCardProps {
+export type FavoritePriority = 'Звичайний' | 'Високий';
+
+type ResourceCardProps = {
   resource: Resource;
   isFavorite: boolean;
   onToggle: () => void;
   onOpen: () => void;
-}
+  showPriorityControls?: boolean;
+  priority?: FavoritePriority;
+  onChangePriority?: (next: FavoritePriority) => void;
+};
 
-export const ResourceCard: React.FC<ResourceCardProps> = ({
+export function ResourceCard({
   resource,
   isFavorite,
   onToggle,
   onOpen,
-}) => {
+  showPriorityControls = false,
+  priority = 'Звичайний',
+  onChangePriority,
+}: ResourceCardProps) {
+  const rec = resource as unknown as Record<string, unknown>;
+  const metaParts: string[] = [];
+
+  if (typeof rec.topic === 'string' && rec.topic.trim()) {
+    metaParts.push(rec.topic.trim());
+  } else if (typeof rec.level === 'string' && rec.level.trim()) {
+    metaParts.push(rec.level.trim());
+  }
+
+  if (typeof rec.duration === 'number') {
+    metaParts.push(`${rec.duration} хв`);
+  } else if (typeof rec.minutes === 'number') {
+    metaParts.push(`${rec.minutes} хв`);
+  }
+
   return (
     <View style={styles.card}>
-      <Text style={styles.title}>{resource.title}</Text>
-      <Text style={styles.meta}>
-        ID: {resource.id} · Тривалість: {resource.minutes} хв
-      </Text>
+      <Pressable
+        onPress={onOpen}
+        accessibilityRole="button"
+        accessibilityLabel={`Відкрити ресурс ${resource.title}`}
+        style={styles.mainArea}
+      >
+        <Text style={styles.title}>{resource.title}</Text>
+        {metaParts.length > 0 && (
+          <Text style={styles.meta}>{metaParts.join(' • ')}</Text>
+        )}
+      </Pressable>
+
+      {showPriorityControls && isFavorite && (
+        <View style={styles.priorityBox}>
+          <Text style={styles.priorityLabel}>
+            Пріоритет: <Text style={styles.priorityValue}>{priority}</Text>
+          </Text>
+
+          <View style={styles.priorityButtons}>
+            {(['Звичайний', 'Високий'] as const).map(option => {
+              const selected = priority === option;
+              return (
+                <Pressable
+                  key={option}
+                  onPress={() => onChangePriority?.(option)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Пріоритет ${option} для ${resource.title}`}
+                  style={[
+                    styles.priorityBtn,
+                    selected && styles.priorityBtnActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.priorityBtnText,
+                      selected && styles.priorityBtnTextActive,
+                    ]}
+                  >
+                    {option}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      )}
 
       <Pressable
         onPress={onToggle}
-        style={styles.button}
         accessibilityRole="button"
+        style={[styles.favButton, isFavorite && styles.favButtonActive]}
       >
-        <Text style={styles.buttonText}>
-          {isFavorite ? 'Прибрати з обраного' : 'Додати в обране'}
+        <Text style={[styles.favText, isFavorite && styles.favTextActive]}>
+          {isFavorite ? 'В обраному' : 'Додати в обране'}
         </Text>
       </Pressable>
-
-      <Pressable
-        onPress={onOpen}
-        style={styles.detailsButton}
-        accessibilityRole="button"
-      >
-        <Text style={styles.detailsButtonText}>Відкрити деталі</Text>
-      </Pressable>
-
-      <Text style={styles.status}>
-        {isFavorite ? 'В обраному' : 'Не в обраному'}
-      </Text>
     </View>
   );
-};
+}
 
 const styles = StyleSheet.create({
   card: {
     backgroundColor: '#FFFFFF',
-    padding: 16,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#1E293B',
-    marginBottom: 6,
-  },
-  meta: {
-    fontSize: 16,
-    color: '#64748B',
-    marginBottom: 8,
-  },
-  button: {
-    backgroundColor: '#2563EB',
-    padding: 12,
-    borderRadius: 8,
-    minHeight: 48,
-    marginTop: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  buttonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  detailsButton: {
-    backgroundColor: '#F1F5F9',
     borderWidth: 1,
     borderColor: '#CBD5E1',
-    padding: 12,
+    borderRadius: 10,
+    padding: 14,
+    gap: 10,
+  },
+  mainArea: {
+    gap: 4,
+  },
+  title: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  meta: {
+    fontSize: 14,
+    color: '#475569',
+  },
+  priorityBox: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     borderRadius: 8,
-    minHeight: 48,
-    marginTop: 8,
-    justifyContent: 'center',
+    padding: 10,
+    gap: 8,
+  },
+  priorityLabel: {
+    fontSize: 14,
+    color: '#1E293B',
+  },
+  priorityValue: {
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  priorityButtons: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  priorityBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#94A3B8',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
   },
-  detailsButtonText: {
-    color: '#0F172A',
-    fontSize: 16,
-    fontWeight: '600',
+  priorityBtnActive: {
+    backgroundColor: '#1E3A8A',
+    borderColor: '#1E3A8A',
   },
-  status: {
-    marginTop: 12,
-    fontSize: 16,
-    color: '#1E293B',
+  priorityBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  priorityBtnTextActive: {
+    color: '#FFFFFF',
+  },
+  favButton: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#E2E8F0',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  favButtonActive: {
+    backgroundColor: '#0F172A',
+  },
+  favText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  favTextActive: {
+    color: '#FFFFFF',
   },
 });
