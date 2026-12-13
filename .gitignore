@@ -1,3 +1,6 @@
 ﻿node_modules/
 .lab-build/
 reports/
+
+mobile/test-results/
+playwright-report/

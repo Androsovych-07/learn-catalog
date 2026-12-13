@@ -1,206 +1,199 @@
-import React, { useState } from 'react';
-import {
-  Text,
-  TextInput,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, TextInput, Pressable, StyleSheet } from 'react-native';
 import { validateNote } from '../lib/note';
-import type { Resource } from '../types';
 
-type ResourceDetailsProps = {
-  resource: Resource;
-  savedNote: string;
-  isSaving: boolean;
-  isEditingDisabled: boolean;
-  onSave: (text: string) => Promise<boolean>;
-  onBack: () => void;
+export type CatalogResource = {
+  id: number | string;
+  title: string;
+  durationMinutes?: number;
 };
 
-export default function ResourceDetails(props: ResourceDetailsProps) {
-  const [draft, setDraft] = useState(props.savedNote);
-  const [message, setMessage] = useState('');
+type ResourceDetailsProps = {
+  resource: CatalogResource;
+  initialNote?: string;
+  savedNote?: string;
+  statusMessage?: string;
+  isSaving?: boolean;
+  isEditingDisabled?: boolean;
+  onSave?: (cleanedNote: string) => Promise<unknown> | unknown;
+  onSaveNote?: (cleanedNote: string) => Promise<unknown> | unknown;
+  onBack?: () => void;
+};
 
-  const controlsDisabled = props.isSaving || props.isEditingDisabled;
+export function ResourceDetails({
+  resource,
+  initialNote = '',
+  savedNote: externalSavedNote = '',
+  statusMessage = '',
+  isSaving: externalIsSaving = false,
+  isEditingDisabled = false,
+  onSave,
+  onSaveNote,
+  onBack,
+}: ResourceDetailsProps) {
+  const startingNote = externalSavedNote || initialNote;
+  const [noteInput, setNoteInput] = useState<string>(startingNote);
+  const [savedNote, setSavedNote] = useState<string>(startingNote);
+  const [errorText, setErrorText] = useState<string>('');
+  const [localStatus, setLocalStatus] = useState<string>(statusMessage);
+  const [internalSaving, setInternalSaving] = useState<boolean>(false);
 
-  async function handleSave() {
-    if (controlsDisabled) {
+  useEffect(() => {
+    const nextNote = externalSavedNote || initialNote;
+    setNoteInput(nextNote);
+    setSavedNote(nextNote);
+    setErrorText('');
+  }, [resource.id, initialNote, externalSavedNote]);
+
+  useEffect(() => {
+    setLocalStatus(statusMessage);
+  }, [statusMessage]);
+
+  const busy = externalIsSaving || internalSaving;
+  const inputDisabled = isEditingDisabled || busy;
+
+  const handleSave = async () => {
+    if (isEditingDisabled) {
       return;
     }
-
-    let cleaned: string;
+    setErrorText('');
     try {
-      cleaned = validateNote(draft);
-    } catch (cause) {
-      const errMsg =
-        cause instanceof Error ? cause.message : 'Некоректний текст примітки.';
-      setMessage(errMsg);
-      return;
+      const cleaned = validateNote(noteInput);
+      setInternalSaving(true);
+      const saveHandler = onSave ?? onSaveNote;
+      if (saveHandler) {
+        await saveHandler(cleaned);
+      }
+      setSavedNote(cleaned);
+      setNoteInput(cleaned);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Некоректна примітка.';
+      setErrorText(message);
+    } finally {
+      setInternalSaving(false);
     }
-
-    const ok = await props.onSave(cleaned);
-    if (!ok) {
-      setMessage(
-        'Не вдалося зберегти на пристрої. Перевірте чернетку та спробуйте ще раз.'
-      );
-      return;
-    }
-
-    setDraft(cleaned);
-    setMessage('Збережено на пристрої.');
-  }
+  };
 
   return (
-    <ScrollView
-      contentContainerStyle={styles.container}
-      keyboardShouldPersistTaps="handled"
-    >
-      <Pressable
-        onPress={props.onBack}
-        disabled={props.isSaving}
-        style={[styles.backButton, props.isSaving && styles.disabledControl]}
-        accessibilityRole="button"
-      >
-        <Text style={styles.backButtonText}>До каталогу</Text>
-      </Pressable>
+    <View style={styles.container}>
+      <Text style={styles.title}>{resource.title}</Text>
+      {typeof resource.durationMinutes === 'number' ? (
+        <Text style={styles.meta}>
+          ID: {resource.id} · Тривалість: {resource.durationMinutes} хв
+        </Text>
+      ) : (
+        <Text style={styles.meta}>ID: {resource.id}</Text>
+      )}
 
-      <Text style={styles.title}>{props.resource.title}</Text>
-      <Text style={styles.meta}>
-        ID: {props.resource.id} · Тривалість: {props.resource.minutes} хв
+      <Text style={styles.label} nativeID="note-input-label">
+        Власна примітка (1-120 символів)
       </Text>
-
-      <Text style={styles.label}>Власна примітка (1-120 символів)</Text>
       <TextInput
-        value={draft}
-        onChangeText={text => {
-          setDraft(text);
-          setMessage('');
-        }}
-        editable={!controlsDisabled}
-        multiline
         accessibilityLabel="Власна примітка"
-        placeholder="Запишіть коротку примітку для цього ресурсу..."
-        style={[styles.noteInput, controlsDisabled && styles.disabledInput]}
+        accessibilityLabelledBy="note-input-label"
+        style={styles.input}
+        value={noteInput}
+        onChangeText={setNoteInput}
+        editable={!inputDisabled}
+        multiline
+        placeholder="Введіть примітку..."
       />
 
       <Pressable
-        onPress={handleSave}
-        disabled={controlsDisabled}
-        style={[styles.saveButton, controlsDisabled && styles.disabledControl]}
         accessibilityRole="button"
+        style={styles.button}
+        onPress={handleSave}
+        disabled={inputDisabled}
       >
-        <Text style={styles.saveButtonText}>
-          {props.isSaving ? 'Збереження...' : 'Зберегти примітку'}
-        </Text>
+        <Text style={styles.buttonText}>Зберегти примітку</Text>
       </Pressable>
 
-      {message !== '' && (
-        <Text style={styles.messageText} accessibilityLiveRegion="polite">
-          {message}
-        </Text>
-      )}
+      {errorText ? <Text style={styles.error}>{errorText}</Text> : null}
+      {localStatus ? <Text style={styles.status}>{localStatus}</Text> : null}
 
       <View style={styles.savedBox}>
         <Text style={styles.savedLabel}>Прийнята примітка:</Text>
-        <Text style={styles.savedValue}>
-          {props.savedNote ? props.savedNote : 'Ще немає примітки'}
+        <Text testID="saved-note" style={styles.savedText}>
+          {savedNote}
         </Text>
       </View>
-    </ScrollView>
+
+      {onBack ? (
+        <Pressable accessibilityRole="button" style={styles.backButton} onPress={onBack}>
+          <Text style={styles.backButtonText}>Назад до каталогу</Text>
+        </Pressable>
+      ) : null}
+    </View>
   );
 }
 
+export default ResourceDetails;
+
 const styles = StyleSheet.create({
   container: {
-    paddingBottom: 24,
-  },
-  backButton: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#E2E8F0',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    minHeight: 44,
-    justifyContent: 'center',
-    borderRadius: 8,
-    marginBottom: 16,
-  },
-  backButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#0F172A',
+    padding: 16,
+    gap: 12,
   },
   title: {
-    fontSize: 24,
+    fontSize: 20,
     fontWeight: '700',
-    color: '#0F172A',
-    marginBottom: 8,
   },
   meta: {
-    fontSize: 16,
-    color: '#64748B',
-    marginBottom: 20,
+    fontSize: 14,
   },
   label: {
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '600',
-    color: '#1E293B',
-    marginBottom: 8,
   },
-  noteInput: {
+  input: {
     borderWidth: 1,
-    borderColor: '#94A3B8',
-    borderRadius: 8,
-    backgroundColor: '#FFFFFF',
-    padding: 12,
-    minHeight: 110,
-    fontSize: 16,
-    color: '#0F172A',
-    textAlignVertical: 'top',
-    marginBottom: 12,
+    borderColor: '#999999',
+    borderRadius: 6,
+    padding: 10,
+    minHeight: 80,
   },
-  disabledInput: {
-    backgroundColor: '#F1F5F9',
-  },
-  saveButton: {
-    backgroundColor: '#2563EB',
-    padding: 12,
-    borderRadius: 8,
-    minHeight: 48,
-    justifyContent: 'center',
+  button: {
+    backgroundColor: '#1d4ed8',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 6,
     alignItems: 'center',
-    marginBottom: 12,
   },
-  disabledControl: {
-    opacity: 0.5,
-  },
-  saveButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
+  buttonText: {
+    color: '#ffffff',
     fontWeight: '600',
   },
-  messageText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#1E293B',
-    marginBottom: 14,
+  error: {
+    color: '#b91c1c',
+    fontSize: 14,
+  },
+  status: {
+    fontSize: 14,
+    fontWeight: '500',
   },
   savedBox: {
-    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
-    padding: 12,
+    borderColor: '#cccccc',
+    borderRadius: 6,
+    padding: 10,
+    gap: 4,
   },
   savedLabel: {
-    fontSize: 15,
+    fontSize: 13,
     fontWeight: '600',
-    color: '#475569',
-    marginBottom: 4,
   },
-  savedValue: {
-    fontSize: 16,
-    color: '#0F172A',
+  savedText: {
+    fontSize: 14,
+  },
+  backButton: {
+    borderWidth: 1,
+    borderColor: '#cccccc',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 6,
+    alignItems: 'center',
+  },
+  backButtonText: {
+    fontSize: 14,
   },
 });

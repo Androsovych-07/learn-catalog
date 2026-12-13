@@ -2,6 +2,12 @@
   "name": "mobile",
   "version": "1.0.0",
   "main": "index.ts",
+  "scripts": {
+    "test:unit": "jest tests/unit --runInBand",
+    "test:e2e": "playwright test",
+    "start": "expo start",
+    "android": "expo start --android"
+  },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~57.0.22",
@@ -13,15 +19,13 @@
     "react-native-web": "^0.21.2"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@react-native/jest-preset": "^0.89.0",
+    "@types/jest": "^30.0.0",
     "@types/react": "~19.2.2",
+    "jest": "^30.5.2",
+    "jest-expo": "^57.0.6",
+    "ts-jest": "^29.4.15",
     "typescript": "~6.0.3"
-  },
-  "scripts": {
-    "test:unit": "jest tests/unit --runInBand",
-    "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
-    "web": "expo start --web"
-  },
-  "private": true
+  }
 }
